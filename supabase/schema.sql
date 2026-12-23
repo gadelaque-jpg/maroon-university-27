@@ -1,0 +1,23 @@
+create extension if not exists pgcrypto;
+create table if not exists public.profiles(id uuid primary key references auth.users(id) on delete cascade,full_name text not null,role text not null default 'student' check(role in ('student','admin')),created_at timestamptz default now());
+create table if not exists public.students(id uuid primary key default gen_random_uuid(),user_id uuid unique references auth.users(id) on delete set null,full_name text not null,student_id text not null unique,programme text not null,email text not null,phone text not null,courses text[] not null default '{}',created_at timestamptz default now());
+create table if not exists public.study_groups(id uuid primary key default gen_random_uuid(),name text not null,max_members int not null default 5,created_at timestamptz default now());
+create table if not exists public.group_members(group_id uuid references public.study_groups(id) on delete cascade,student_id uuid references public.students(id) on delete cascade,primary key(group_id,student_id),unique(student_id));
+create table if not exists public.timetable_sessions(id uuid primary key default gen_random_uuid(),title text not null,day_of_week int not null check(day_of_week between 0 and 6),start_time time not null,end_time time not null,description text);
+create table if not exists public.notification_log(id uuid primary key default gen_random_uuid(),student_id uuid references public.students(id) on delete set null,channel text not null check(channel in ('email','sms')),status text not null default 'queued',provider_reference text,error_message text,created_at timestamptz default now());
+create or replace function public.is_admin() returns boolean language sql stable security definer set search_path=public as $$ select exists(select 1 from public.profiles where id=auth.uid() and role='admin'); $$;
+alter table public.profiles enable row level security; alter table public.students enable row level security; alter table public.study_groups enable row level security; alter table public.group_members enable row level security; alter table public.timetable_sessions enable row level security; alter table public.notification_log enable row level security;
+create policy "profile own or admin" on public.profiles for select to authenticated using(id=auth.uid() or public.is_admin());
+create policy "profile update own or admin" on public.profiles for update to authenticated using(id=auth.uid() or public.is_admin()) with check(id=auth.uid() or public.is_admin());
+create policy "student read own or admin" on public.students for select to authenticated using(user_id=auth.uid() or public.is_admin());
+create policy "student insert own" on public.students for insert to authenticated with check(user_id=auth.uid());
+create policy "student update own or admin" on public.students for update to authenticated using(user_id=auth.uid() or public.is_admin()) with check(user_id=auth.uid() or public.is_admin());
+create policy "student delete admin" on public.students for delete to authenticated using(public.is_admin());
+create policy "groups read signed in" on public.study_groups for select to authenticated using(true);
+create policy "groups admin manage" on public.study_groups for all to authenticated using(public.is_admin()) with check(public.is_admin());
+create policy "members read signed in" on public.group_members for select to authenticated using(true);
+create policy "members admin manage" on public.group_members for all to authenticated using(public.is_admin()) with check(public.is_admin());
+create policy "timetable public read" on public.timetable_sessions for select to anon,authenticated using(true);
+create policy "timetable admin manage" on public.timetable_sessions for all to authenticated using(public.is_admin()) with check(public.is_admin());
+create policy "notifications admin only" on public.notification_log for all to authenticated using(public.is_admin()) with check(public.is_admin());
+-- Admin promotion must be done securely by the project owner after creating the admin account.
